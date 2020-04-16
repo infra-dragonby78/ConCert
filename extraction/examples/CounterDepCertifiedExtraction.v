@@ -30,7 +30,7 @@ Module Counter.
   | Inc (_ : Z)
   | Dec (_ : Z).
 
-  Definition inc_balance (st : storage) (new_balance : Z)
+  Definition inc_balance (st :  Z × nat) (new_balance : Z)
                (p : (0 <=? new_balance) = true) :=
     (st.1 + new_balance, st.2).
 
@@ -46,7 +46,8 @@ Module Counter.
     match msg with
     | Inc i =>
       match (my_bool_dec (0 <=? i) true) with
-      | left h => Some ([], inc_balance st i h)
+      | left h =>
+        Some ([], inc_balance st i h)
       | right _ => None
       end
     | Dec i =>
@@ -74,12 +75,30 @@ Definition TT : env string :=
      ; local <% @fst %>
      ; local <% @snd %>
      ; local <% inc_balance %>
+     ; local <% dec_balance %>
      ; local <% my_bool_dec %>
   ].
 
-MetaCoq Erase Annotate (unfolded counter).
+Quote Recursively Definition ex_partially_applied_syn :=
+  ((fun msg : msg => fun st => match msg with
+    | Inc i =>
+      match (my_bool_dec (0 <=? i) true) with
+      | left h =>
+        let f := inc_balance st i in
+        Some ([], f h)
+      | right _ => None
+      end
+    | Dec i =>
+      match (my_bool_dec (0 <=? i) true) with
+      | left h => Some ([], dec_balance st i h)
+      | right _ => None
+      end
+    end) : msg -> storage -> option (list SimpleActionBody * storage)).
 
-(** We run the extraction procedure isude the [TemplateMonad]. It uses the certified erasure from [MetaCoq] and (so far uncertified) de-boxing procedure that remove redundant type abstractions and application of boxes *)
+Compute (check_applied ex_partially_applied_syn).
+(* returns [false], as expected *)
+
+(** We run the extraction procedure inside the [TemplateMonad]. It uses the certified erasure from [MetaCoq] and (so far uncertified) de-boxing procedure that removes application of boxes to constants and constructors. Even though the de-boxing is not certified yet, before removing boxes we check if constant is applied to all logical argument (i.e. proofs or types) and constructors are fully applied. In this case, it is safe to remove these applications. *)
 Run TemplateProgram
     (storage_def <- tmQuoteConstant "storage" false ;;
      storage_body <- opt_to_template storage_def.(cst_body) ;;
