@@ -12,7 +12,7 @@ From ConCert Require Import MyEnv.
 From ConCert.Embedding Require Import Notations.
 From ConCert.Execution Require Import Blockchain.
 From ConCert.Extraction Require Import LiquidityExtract LPretty
-     PreludeExt Common CertifyingEta Optimize OptimizeCorrectness.
+     PreludeExt Common CertifyingEta Optimize OptimizeCorrectness Extraction.
 
 From Coq Require Import List Ascii String.
 Local Open Scope string_scope.
@@ -140,16 +140,60 @@ Definition COUNTER_MODULE : LiquidityMod msg _ (Z × address) storage operation 
      lmd_entry_point := printWrapper (PREFIX ++ "counter") ++ nl
                        ++ printMain |}.
 
+(** We run the extraction procedure inside the [TemplateMonad].
+    It uses the certified erasure from [MetaCoq] and the certified deboxing procedure
+    that removes application of boxes to constants and constructors. *)
+
+Time MetaCoq Run
+     (t <- liquidity_extraction PREFIX TT_remap TT_rename COUNTER_MODULE ;;
+      tmDefinition COUNTER_MODULE.(lmd_module_name) t
+     ).
+
+Print liquidity_counter.
+
+(* Now we show how we can also eta expand using MetaCoq.
+   There is a version of the counter above that it partially applied, and if we
+   try to extract that extraction fails. *)
+
+Definition COUNTER_PARTIAL_MODULE : LiquidityMod msg _ (Z × address) storage operation :=
+  {| (* a name for the definition with the extracted code *)
+     lmd_module_name := "liquidity_counter_partially_applied" ;
+
+     (* definitions of operations on pairs and ints *)
+     lmd_prelude := prod_ops ++ nl ++ int_ops;
+
+     (* initial storage *)
+     lmd_init := init ;
+
+     (* no extra operations in [init] are required *)
+     lmd_init_prelude := "" ;
+
+     (* the main functionality *)
+     lmd_receive := counter_partially_applied ;
+
+     (* code for the entry point *)
+     lmd_entry_point := printWrapper (PREFIX ++ "counter") ++ nl
+                       ++ printMain |}.
+
+Fail MetaCoq Run
+     (liquidity_extraction PREFIX TT_remap TT_rename COUNTER_PARTIAL_MODULE).
+(* The command has indeed failed with message:
+   Erased environment is not expanded enough for dearging to be provably correct *)
+
+(* However, Coq's metatheory already includes eta conversion as part of its TCB,
+   so we can systematically eta expand the necessary terms and easily generate
+   a proof that the new definition is equal to the old (by reflexivity). *)
+
 (** Just a dummy definition to get the current module path *)
 Definition anchor := fun x : nat => x.
 Definition CURRENT_MODULE := Eval compute in <%% anchor %%>.1.
 
-(** Running out eta-expansion procedure with MetaCoq *)
+(** Running our eta-expansion procedure with MetaCoq *)
 MetaCoq Run (counter_syn <- quote_recursively_body counter_partially_applied ;;
              tmDefinition "counter_partially_applied_syn" counter_syn;;
              (* eta-expand dedinitions in the environment *)
              Σexpanded <- eta_global_env_template
-               false
+               check_masks_args
                CURRENT_MODULE
                counter_syn.1
                [<%% inc_balance %%>; <%% counter_partially_applied %%>]
@@ -165,65 +209,34 @@ Check counter_partially_applied_expanded_correct.
 (* counter_partially_applied_expanded_correct
      : counter_partially_applied = counter_partially_applied_expanded *)
 
-(** We use analisys to generate masks for the definitions.
-    We will use these masks to check if the expanded definition is indeed expanded enough.*)
-MetaCoq Run (Σe <- template_of_result (general_specialize_erase_debox_template_env
-                    counter_partially_applied_syn.1
-                    [<%% inc_balance %%>; <%% counter_partially_applied %%>]
-                    (fun kn => negb (eq_kername kn <%% inc_balance %%>) &&
-                            negb (eq_kername kn <%% counter_partially_applied %%>))
-                    false false);;
-             tmDefinition "Σe" Σe ;;
-             let ds := analyze_env Σe in
-             let ds := trim_dearg_set ds in
-             tmDefinition "dearg_set_counter" ds ;;
-             match ExAst.lookup_env Σe <%% counter_partially_applied %%> with
-             | Some (ExAst.ConstantDecl cb) =>
-               match cb.(ExAst.cst_body) with
-               | Some b => tmDefinition "counter_papp_erased" b
-               | None => tmFail "A constant without a body"
-               end
-             | _ => tmFail "Something's wrong"
-             end;;
-             tmPrint "Done").
+(* Now we can extract this one successfully. *)
 
-MetaCoq Run (Σe <- template_of_result (general_specialize_erase_debox_template_env
-                    (update_global_env counter_partially_applied_syn.1 Σexpanded)
-                    [<%% inc_balance %%>; <%% counter_partially_applied %%>]
-                    (fun kn => negb (eq_kername kn <%% inc_balance %%>) &&
-                            negb (eq_kername kn <%% counter_partially_applied %%>))
-                    false false);;
-             match ExAst.lookup_env Σe <%% counter_partially_applied %%> with
-             | Some (ExAst.ConstantDecl cb) =>
-               match cb.(ExAst.cst_body) with
-               | Some b => tmDefinition "counter_papp_erased_expanded" b
-               | None => tmFail "A constant without a body"
-               end
-             | _ => tmFail "Something's wrong"
-             end;;
-             tmPrint "Done").
+Definition COUNTER_PARTIAL_EXPANDED_MODULE : LiquidityMod msg _ (Z × address) storage operation :=
+  {| (* a name for the definition with the extracted code *)
+     lmd_module_name := "liquidity_counter_partially_applied_expanded" ;
 
-(** The original definition in not expanded enough -- as expected
-    (i.e. there are constants or constructros, which are not applied to all their logial arguments.) *)
-Example partially_applied :
-  is_expanded dearg_set_counter.(Optimize.ind_masks) dearg_set_counter.(Optimize.const_masks) counter_papp_erased = false.
-Proof. reflexivity. Qed.
+     (* definitions of operations on pairs and ints *)
+     lmd_prelude := prod_ops ++ nl ++ int_ops;
 
-(** After the eta-expansion the definition is expanded enough *)
-Example expanded_counter :
-  is_expanded dearg_set_counter.(Optimize.ind_masks) dearg_set_counter.(Optimize.const_masks) counter_papp_erased_expanded = true.
-Proof. reflexivity. Qed.
+     (* initial storage *)
+     lmd_init := init ;
 
-(** We run the extraction procedure inside the [TemplateMonad].
-    It uses the certified erasure from [MetaCoq] and the certified deboxing procedure
-    that removes application of boxes to constants and constructors. *)
+     (* no extra operations in [init] are required *)
+     lmd_init_prelude := "" ;
+
+     (* the main functionality *)
+     lmd_receive := counter_partially_applied_expanded ;
+
+     (* code for the entry point *)
+     lmd_entry_point := printWrapper (PREFIX ++ "counter") ++ nl
+                       ++ printMain |}.
 
 Time MetaCoq Run
-     (t <- liquitidy_extraction PREFIX TT_remap TT_rename COUNTER_MODULE ;;
-      tmDefinition COUNTER_MODULE.(lmd_module_name) t
+     (t <- liquidity_extraction PREFIX TT_remap TT_rename COUNTER_PARTIAL_EXPANDED_MODULE ;;
+      tmDefinition COUNTER_PARTIAL_EXPANDED_MODULE.(lmd_module_name) t
      ).
 
-Print liquidity_counter.
+Print liquidity_counter_partially_applied_expanded.
 
 (** We redirect the extraction result for later processing and compiling with the Liquidity compiler *)
 Redirect "./extraction/examples/liquidity-extract/CounterDepCertifiedExtraction.liq" Compute liquidity_counter.
