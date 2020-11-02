@@ -1,35 +1,30 @@
-EXTRA_DIR:=../extra
-DOCS_DIR:=docs
-COQDOCFLAGS:= \
-  --html --interpolate \
-  --no-index --no-lib-name --parse-comments \
-  --with-header $(EXTRA_DIR)/header.html --with-footer $(EXTRA_DIR)/footer.html
-export COQDOCFLAGS
-COQMAKEFILE:=CoqMakefile
-COQ_PROJ:=_CoqProject
+all: theory
+.PHONY: all
 
-default: code
+CoqMakefile: _CoqProject
+	coq_makefile -f _CoqProject -o CoqMakefile
 
-all: code html
+theory: CoqMakefile
+	+@make -f CoqMakefile
+.PHONY: theory
 
-code: $(COQMAKEFILE)
-	$(MAKE) -f $(COQMAKEFILE)
+clean: CoqMakefile
+	+@make -f CoqMakefile clean
+	rm -f CoqMakefile
+.PHONY: clean
 
-clean: $(COQMAKEFILE)
-	@$(MAKE) -f $(COQMAKEFILE) $@
-	rm -f $(COQMAKEFILE)
+install: CoqMakefile
+	+@make -f CoqMakefile install
+.PHONY: install
 
-html: $(COQMAKEFILE)
-	rm -rf $(DOCS_DIR)
-	@$(MAKE) -f $(COQMAKEFILE) $@
-	cp $(EXTRA_DIR)/resources/* html
-	mv html $(DOCS_DIR)
+uninstall: CoqMakefile
+	+@make -f CoqMakefile uninstall
+.PHONY: uninstall
 
-$(COQMAKEFILE): $(COQ_PROJ)
-		coq_makefile -f $(COQ_PROJ) -o $@
+# Forward most things to Coq makefile. Use 'force' to make this phony.
+%: CoqMakefile force
+	+@make -f CoqMakefile $@
+force: ;
 
-%: $(COQMAKEFILE) force
-	@$(MAKE) -f $(COQMAKEFILE) $@
-force $(COQ_PROJ): ;
-
-.PHONY: clean all default force
+# Do not forward these files
+Makefile _CoqProject: ;
