@@ -5,6 +5,9 @@ LABEL maintainer="The COBRA Team"
 # some extra packages
 RUN sudo apt update && sudo apt install libcurl4-gnutls-dev libsodium-dev build-essential -y
 
+# install liquidity 2.1-beta12
+COPY liquidity /usr/local/bin
+
 # install Rust and cargo-concordium
 
 RUN curl https://sh.rustup.rs -sSf | bash -s -- -y
@@ -29,8 +32,5 @@ RUN curl -L -o elm.gz https://github.com/elm/compiler/releases/download/0.19.1/b
 # configuring git to use https
 
 RUN git config --global url."https://github.com/".insteadOf git@github.com: && git config --global url."https://".insteadOf git://
-
-# install liquidity 2.1-beta12
-COPY liquidity /usr/local/bin
 
 ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
